@@ -108,7 +108,6 @@ SyntheticControl._specification_problem
 SyntheticControl._specification_data
 SyntheticControl._successful_specification_refit
 SyntheticControl._failed_specification_refit
-SyntheticControl._register_solution_problem!
 SyntheticControl._problem_for_solution
 SyntheticControl._run_suite_component
 actual_outcome

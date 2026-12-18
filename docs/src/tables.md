@@ -157,7 +157,7 @@ Tables built from `from_table` retain post-treatment paths for
 with explicit post-treatment arrays, or you can inspect the tabular path
 directly before plotting.
 
-The same retained panel powers robustness refits. Robustness summary tables
+The same panel, owned by the problem, powers robustness refits. Robustness summary tables
 contain one row per attempted assignment, including failed or filtered
 assignments; numeric statistics are `NaN` for failed fits and
 `solver_status == :failed` identifies them. `exclusion_reason` distinguishes

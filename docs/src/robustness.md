@@ -6,8 +6,13 @@ configuration; penalized refits preserve `lambda`. Refitting, stored
 statistics, Tables.jl summaries, and Makie rendering remain separate.
 
 The APIs require full balanced-panel paths. Problems returned by
-[`from_table`](@ref) retain those paths with original unit and time types. The
-actual treatment time is the first post-treatment observation.
+[`from_table`](@ref) own those paths (a [`SyntheticControlPanelData`](@ref)
+stored in the problem's `panel` field) with original unit and time types.
+Matrix-built classic or penalized problems may receive the same data through
+the `panel=` constructor keyword; without it, refitting throws an
+`ArgumentError`, as do staggered problems, which do not support these
+analyses. Refit problems are independent and write no global state. The actual
+treatment time is the first post-treatment observation.
 
 ## Shared Example Panel
 

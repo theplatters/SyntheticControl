@@ -127,7 +127,9 @@ Tables extension changes need tests for activation with Tables.jl, named-tuple c
 Robustness APIs are `in_space_placebos`, `leave_one_out`, and
 `in_time_placebos`, returning `InSpacePlaceboResult`, `LeaveOneOutResult`, and
 `InTimePlaceboResult`. Full panel storage uses `SyntheticControlPanelData` and
-retains generic identifier and ordered time types. Refits must clone the
+retains generic identifier and ordered time types; problems own their panel
+through the `panel` field/keyword (`from_table` sets it), with no global
+identity registries, and refit problems carry no panel. Refits must clone the
 original estimator configuration, own independent solver caches, preserve
 deterministic assignment order, and record rather than discard failures under
 `on_failure=:record`.
@@ -182,8 +184,8 @@ The unified orchestration API is `robustness_suite`, returning
 their native result objects; disabled, skipped, and suite-level failed
 components are distinguished by `RobustnessAnalysisState`. Suite reporting is
 `diagnostics_table(suite)` and `robustness_summary(suite)` and consumes stored
-results only. Fits returned by `solve` retain their originating problem
-association for the fit-only suite form; manually constructed fits use the
+results only. Fits returned by `solve` store their originating problem in a `problem`
+field for the fit-only suite form (no global registry); manually constructed fits use the
 explicit `(problem, fit)` method.
 
 ## Commit & Pull Request Guidelines
@@ -196,3 +198,17 @@ Pull requests should include:
 - test commands run and results,
 - performance numbers when solver runtime or allocations change,
 - notes on API changes such as constructor keywords or renamed types.
+
+## Agent skills
+
+### Issue tracker
+
+Use GitHub Issues in `theplatters/SyntheticControl`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the five default triage labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+SyntheticControl uses a single-context layout with `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md`.
