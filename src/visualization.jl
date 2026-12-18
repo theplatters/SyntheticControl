@@ -1,7 +1,3 @@
-abstract type AbstractSyntheticControlResultLike end
-
-const SyntheticControlResultLike = Union{SyntheticControlResult,PenalizedSyntheticControlResult}
-
 """
     SyntheticControlPathData(time, treatment_index, treatment_time, actual, synthetic, treated_id)
     SyntheticControlPathData(result; time=nothing, treatment_index=nothing, treatment_time=nothing,
@@ -158,8 +154,10 @@ function _default_treatment_time(time, treatment_index::Int)
   return last_time isa Real ? last_time + one(last_time) : last_time
 end
 
-function _validate_result_weights(result::SyntheticControlResultLike)
-  length(result.W) == size(result.data.Y0, 2) || throw(DimensionMismatch("result donor weights must match Y0 columns"))
+function _validate_result_weights(result)
+  supports_single_treated_path(result) || throw(ArgumentError("this estimator does not expose a single treated path"))
+  data = estimator_data(result)
+  length(donor_weights(result)) == size(data.Y0, 2) || throw(DimensionMismatch("result donor weights must match Y0 columns"))
   return nothing
 end
 
@@ -184,8 +182,10 @@ result = solve(problem)
 SyntheticControl.actual_outcome(result; Y1_post=[3.0]) == [1.0, 2.0, 3.0]
 ```
 """
-function actual_outcome(result::SyntheticControlResultLike; Y1_post=nothing)
-  actual = Y1_post === nothing ? copy(result.data.Y1) : vcat(result.data.Y1, eltype(result.data.Y1).(collect(Y1_post)))
+function actual_outcome(result; Y1_post=nothing)
+  supports_single_treated_path(result) || throw(ArgumentError("this estimator does not expose a single treated path"))
+  data = estimator_data(result)
+  actual = Y1_post === nothing ? copy(data.Y1) : vcat(data.Y1, eltype(data.Y1).(collect(Y1_post)))
   _assert_finite_outcomes("actual outcome", actual)
   return actual
 end
@@ -214,14 +214,16 @@ result = solve(problem)
 length(SyntheticControl.synthetic_outcome(result; Y0_post=[2.8 3.2])) == 3
 ```
 """
-function synthetic_outcome(result::SyntheticControlResultLike; Y0_post=nothing)
+function synthetic_outcome(result; Y0_post=nothing)
   _validate_result_weights(result)
-  fitted_pre = result.data.Y0 * result.W
+  data = estimator_data(result)
+  weights = donor_weights(result)
+  fitted_pre = data.Y0 * weights
   if Y0_post === nothing
     synthetic = fitted_pre
   else
-    size(Y0_post, 2) == length(result.W) || throw(DimensionMismatch("Y0_post columns must match result donor weights"))
-    synthetic = vcat(fitted_pre, Y0_post * result.W)
+    size(Y0_post, 2) == length(weights) || throw(DimensionMismatch("Y0_post columns must match result donor weights"))
+    synthetic = vcat(fitted_pre, Y0_post * weights)
   end
   _assert_finite_outcomes("synthetic outcome", synthetic)
   return synthetic
@@ -237,7 +239,7 @@ Build validated plotting paths from an existing synthetic-control result. See
 [`SyntheticControlPathData`](@ref) for field meanings.
 """
 function SyntheticControlPathData(
-  result::SyntheticControlResultLike;
+  result;
   time=nothing,
   treatment_index::Union{Nothing,Int}=nothing,
   treatment_time=nothing,
@@ -248,7 +250,8 @@ function SyntheticControlPathData(
   synthetic = synthetic_outcome(result; Y0_post=Y0_post)
   length(actual) == length(synthetic) || throw(DimensionMismatch("actual and synthetic outcomes must have the same length"))
   resolved_time = time === nothing ? _default_time(length(actual)) : collect(time)
-  resolved_treatment_index = treatment_index === nothing ? length(result.data.Y1) + 1 : treatment_index
+  data = estimator_data(result)
+  resolved_treatment_index = treatment_index === nothing ? length(data.Y1) + 1 : treatment_index
   resolved_treatment_time = treatment_time === nothing ? _default_treatment_time(resolved_time, resolved_treatment_index) : treatment_time
   return SyntheticControlPathData(
     resolved_time,
@@ -256,7 +259,7 @@ function SyntheticControlPathData(
     resolved_treatment_time,
     actual,
     synthetic,
-    result.data.treated_id
+    data.treated_id
   )
 end
 
@@ -283,7 +286,7 @@ function outcome_gap(actual::AbstractVector{T}, synthetic::AbstractVector{T}) wh
   return actual .- synthetic
 end
 
-outcome_gap(result::SyntheticControlResultLike; Y1_post=nothing, Y0_post=nothing) = outcome_gap(
+outcome_gap(result; Y1_post=nothing, Y0_post=nothing) = outcome_gap(
   actual_outcome(result; Y1_post=Y1_post),
   synthetic_outcome(result; Y0_post=Y0_post)
 )
@@ -740,3 +743,95 @@ isdefined(SyntheticControl, :intimeplaceboplot!)
 ```
 """
 intimeplaceboplot!(args...; kwargs...) = _makie_extension_error(:intimeplaceboplot!)
+
+"""
+    eventstudyplot(result::StaggeredSyntheticControlResult; kwargs...)
+    eventstudyplot!(axis_or_scene, result::StaggeredSyntheticControlResult; kwargs...)
+
+Plot the stored event-time ATT path and its support. Load a Makie backend to
+activate this recipe. Estimation and ATT aggregation are never performed by
+the recipe.
+
+# Examples
+
+```julia
+using SyntheticControl
+isdefined(SyntheticControl, :eventstudyplot)
+```
+"""
+eventstudyplot(args...; kwargs...) = _makie_extension_error(:eventstudyplot)
+
+"""
+    eventstudyplot!(axis_or_scene, result::StaggeredSyntheticControlResult; kwargs...)
+
+Mutating form of [`eventstudyplot`](@ref). It preserves existing axis
+configuration and consumes stored event-time effects only.
+
+# Examples
+
+```julia
+using SyntheticControl
+isdefined(SyntheticControl, :eventstudyplot!)
+```
+"""
+eventstudyplot!(args...; kwargs...) = _makie_extension_error(:eventstudyplot!)
+
+"""
+    cohortplot(result::StaggeredSyntheticControlResult; kwargs...)
+    cohortplot!(axis_or_scene, result::StaggeredSyntheticControlResult; kwargs...)
+
+Plot each stored treated-unit gap against event time. Load a Makie backend to
+activate this recipe; the plot does not recalculate synthetic paths.
+
+# Examples
+
+```julia
+using SyntheticControl
+isdefined(SyntheticControl, :cohortplot)
+```
+"""
+cohortplot(args...; kwargs...) = _makie_extension_error(:cohortplot)
+
+"""
+    cohortplot!(axis_or_scene, result::StaggeredSyntheticControlResult; kwargs...)
+
+Mutating form of [`cohortplot`](@ref).
+
+# Examples
+
+```julia
+using SyntheticControl
+isdefined(SyntheticControl, :cohortplot!)
+```
+"""
+cohortplot!(args...; kwargs...) = _makie_extension_error(:cohortplot!)
+
+"""
+    staggeredpathplot(result::StaggeredSyntheticControlResult; kwargs...)
+    staggeredpathplot!(axis_or_scene, result::StaggeredSyntheticControlResult; kwargs...)
+
+Plot stored actual and synthetic paths for every treated unit. Load a Makie
+backend to activate this recipe.
+
+# Examples
+
+```julia
+using SyntheticControl
+isdefined(SyntheticControl, :staggeredpathplot)
+```
+"""
+staggeredpathplot(args...; kwargs...) = _makie_extension_error(:staggeredpathplot)
+
+"""
+    staggeredpathplot!(axis_or_scene, result::StaggeredSyntheticControlResult; kwargs...)
+
+Mutating form of [`staggeredpathplot`](@ref).
+
+# Examples
+
+```julia
+using SyntheticControl
+isdefined(SyntheticControl, :staggeredpathplot!)
+```
+"""
+staggeredpathplot!(args...; kwargs...) = _makie_extension_error(:staggeredpathplot!)

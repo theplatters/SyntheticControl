@@ -3,11 +3,6 @@ module SyntheticControlTablesExt
 using SyntheticControl
 using Tables
 
-const ResultLike = Union{
-  SyntheticControl.SyntheticControlResult,
-  SyntheticControl.PenalizedSyntheticControlResult
-}
-
 struct PanelMetadata{T<:AbstractFloat,TT}
   time::Vector{TT}
   treatment_time::TT
@@ -122,6 +117,75 @@ function _collect_panel(table, unit_col, time_col, outcome_col, predictor_cols)
   row_count > 0 || throw(ArgumentError("input table contains no rows"))
   names_checked || throw(ArgumentError("table schema is unknown and no rows were available for inference"))
   return observations, units_seen, times_seen, float(promote_type(numeric_types...))
+end
+
+function _staggered_panel(table; unit, time, outcome, treatment)
+  unit_col = _column_key(unit)
+  time_col = _column_key(time)
+  outcome_col = _column_key(outcome)
+  treatment_col = _column_key(treatment)
+  Tables.istable(table) || throw(ArgumentError("input must satisfy Tables.istable"))
+  schema = Tables.schema(table)
+  selected = [unit_col, time_col, outcome_col, treatment_col]
+  schema !== nothing && _validate_column_names!(collect(schema.names), selected)
+  observations = Dict{Tuple{Any,Any},Tuple{Any,Bool}}()
+  units_seen = Set{Any}()
+  times_seen = Set{Any}()
+  numeric_types = Type[]
+  names_checked = schema !== nothing
+  row_count = 0
+  for row in Tables.rows(table)
+    row_count += 1
+    if !names_checked
+      _validate_column_names!(_row_names(row), selected)
+      names_checked = true
+    end
+    unit_value = _as_key(getproperty(row, unit_col))
+    time_value = _as_key(getproperty(row, time_col))
+    outcome_value = _numeric_value(getproperty(row, outcome_col), outcome_col)
+    treatment_value = getproperty(row, treatment_col)
+    ismissing(treatment_value) && throw(ArgumentError("column $treatment_col contains missing values"))
+    treated = if treatment_value isa Bool
+      treatment_value
+    elseif treatment_value isa Real && (treatment_value == 0 || treatment_value == 1)
+      Bool(treatment_value)
+    else
+      throw(ArgumentError("column $treatment_col must contain Bool or zero/one indicators"))
+    end
+    key = (unit_value, time_value)
+    haskey(observations, key) && throw(ArgumentError("duplicate observation for unit=$(unit_value), time=$(time_value)"))
+    observations[key] = (outcome_value, treated)
+    push!(units_seen, unit_value)
+    push!(times_seen, time_value)
+    push!(numeric_types, typeof(outcome_value))
+  end
+  row_count > 0 || throw(ArgumentError("input table contains no rows"))
+  ordered_units = _ordered_values(units_seen, "unit")
+  ordered_times = _ordered_values(times_seen, "time")
+  length(observations) == length(ordered_units) * length(ordered_times) ||
+    throw(ArgumentError("panel is unbalanced; every unit must have every time value exactly once"))
+  T = float(promote_type(numeric_types...))
+  outcomes = Matrix{T}(undef, length(ordered_times), length(ordered_units))
+  TT = eltype(ordered_times)
+  adoption_times = Vector{Union{Nothing,TT}}(undef, length(ordered_units))
+  for (unit_index, unit_value) in pairs(ordered_units)
+    first_treated = nothing
+    treatment_started = false
+    for (time_index, time_value) in pairs(ordered_times)
+      outcome_value, treated = observations[(unit_value, time_value)]
+      outcomes[time_index, unit_index] = T(outcome_value)
+      if treated
+        treatment_started || (first_treated = time_value)
+        treatment_started = true
+      elseif treatment_started
+        throw(ArgumentError("treatment must be absorbing within each unit"))
+      end
+    end
+    adoption_times[unit_index] = first_treated
+  end
+  return SyntheticControl.StaggeredSyntheticControlPanelData(
+    outcomes, ordered_units, ordered_times, adoption_times,
+  )
 end
 
 function _panel_arrays(table; unit, time, outcome, predictors, treated, treatment_time)
@@ -248,11 +312,30 @@ function SyntheticControl.from_table(
   unit,
   time,
   outcome,
-  predictors,
-  treated,
-  treatment_time,
+  predictors=nothing,
+  treated=nothing,
+  treatment_time=nothing,
+  treatment=nothing,
+  event_time_horizon=nothing,
+  pooling=nothing,
   kwargs...
 )
+  if treatment !== nothing
+    predictors === nothing || throw(ArgumentError("predictors is not used for staggered panel input"))
+    treated === nothing || throw(ArgumentError("treated is not used for staggered panel input"))
+    treatment_time === nothing || throw(ArgumentError("treatment_time is not used for staggered panel input"))
+    event_time_horizon === nothing && throw(ArgumentError("event_time_horizon is required for staggered panel input"))
+    pooling === nothing && throw(ArgumentError("pooling is required for staggered panel input"))
+    panel = _staggered_panel(table; unit=unit, time=time, outcome=outcome, treatment=treatment)
+    return SyntheticControl.StaggeredSyntheticControlProblem(
+      panel; event_time_horizon=event_time_horizon, pooling=pooling, kwargs...,
+    )
+  end
+  predictors === nothing && throw(ArgumentError("predictors is required for single-treated panel input"))
+  treated === nothing && throw(ArgumentError("treated is required for single-treated panel input"))
+  treatment_time === nothing && throw(ArgumentError("treatment_time is required for single-treated panel input"))
+  event_time_horizon === nothing || throw(ArgumentError("event_time_horizon is only valid with treatment"))
+  pooling === nothing || throw(ArgumentError("pooling is only valid with treatment"))
   X1, Y1, X0, Y0, predictor_names, donor_ids, treated_id, metadata, panel = _panel_arrays(
     table;
     unit=unit,
@@ -278,6 +361,73 @@ function SyntheticControl.from_table(
 end
 
 """
+    SyntheticControl.staggered_weights(result)
+
+Return one row per stored eligible donor weight with stable schema
+`treated_unit, adoption_time, donor, donor_adoption_time, weight`.
+
+# Examples
+
+```julia
+using SyntheticControl, Tables
+isdefined(SyntheticControl, :staggered_weights)
+```
+"""
+function SyntheticControl.staggered_weights(result::SyntheticControl.StaggeredSyntheticControlResult{T,UI,TT}) where {T,UI,TT}
+  treated_unit = UI[]
+  adoption_time = TT[]
+  donor = UI[]
+  donor_adoption_time = Union{Missing,TT}[]
+  weight = T[]
+  for unit_result in result.unit_results
+    for (index, donor_index) in pairs(unit_result.donor_indices)
+      push!(treated_unit, unit_result.unit_id)
+      push!(adoption_time, unit_result.adoption_time)
+      push!(donor, result.data.unit_ids[donor_index])
+      donor_time = result.data.adoption_times[donor_index]
+      push!(donor_adoption_time, donor_time === nothing ? missing : donor_time)
+      push!(weight, unit_result.weights[index])
+    end
+  end
+  return (; treated_unit, adoption_time, donor, donor_adoption_time, weight)
+end
+
+"""
+    SyntheticControl.staggered_paths(result)
+
+Return stored treated paths with stable long schema `treated_unit,
+adoption_time, time, event_time, actual, synthetic, gap`. No values are
+recalculated.
+
+# Examples
+
+```julia
+using SyntheticControl, Tables
+isdefined(SyntheticControl, :staggered_paths)
+```
+"""
+function SyntheticControl.staggered_paths(result::SyntheticControl.StaggeredSyntheticControlResult{T,UI,TT}) where {T,UI,TT}
+  treated_unit = UI[]
+  adoption_time = TT[]
+  time = TT[]
+  event_time = Int[]
+  actual = T[]
+  synthetic = T[]
+  gap = T[]
+  for unit_result in result.unit_results
+    count = length(unit_result.event_time)
+    append!(treated_unit, fill(unit_result.unit_id, count))
+    append!(adoption_time, fill(unit_result.adoption_time, count))
+    append!(time, unit_result.time)
+    append!(event_time, unit_result.event_time)
+    append!(actual, unit_result.actual)
+    append!(synthetic, unit_result.synthetic)
+    append!(gap, unit_result.gap)
+  end
+  return (; treated_unit, adoption_time, time, event_time, actual, synthetic, gap)
+end
+
+"""
     SyntheticControl.weights_table(result)
 
 Return a Tables.jl-compatible column table with schema `donor, weight`.
@@ -293,10 +443,11 @@ table = weights_table(problem.result)
 Tables.columnnames(table) == (:donor, :weight)
 ```
 """
-function SyntheticControl.weights_table(result::ResultLike)
+function SyntheticControl.weights_table(result)
+  data = SyntheticControl.estimator_data(result)
   return (
-    donor=copy(result.data.donor_ids),
-    weight=copy(result.W),
+    donor=copy(data.donor_ids),
+    weight=copy(SyntheticControl.donor_weights(result)),
   )
 end
 
@@ -317,10 +468,10 @@ table = balance_table(problem, problem.result)
 Tables.columnnames(table) == (:predictor, :treated, :synthetic, :difference)
 ```
 """
-function SyntheticControl.balance_table(problem, result::ResultLike)
-  data = getproperty(problem, :data)
-  data === result.data || throw(ArgumentError("problem and result must reference the same SyntheticControlData"))
-  synthetic = data.X0 * result.W
+function SyntheticControl.balance_table(problem, result)
+  data = SyntheticControl.estimator_data(problem)
+  data === SyntheticControl.estimator_data(result) || throw(ArgumentError("problem and result must reference the same SyntheticControlData"))
+  synthetic = data.X0 * SyntheticControl.donor_weights(result)
   treated = copy(data.X1)
   return (
     predictor=copy(data.predictor_names),
@@ -349,20 +500,21 @@ table = path_table(problem, problem.result)
 Tables.columnnames(table) == (:time, :actual, :synthetic, :gap, :post_treatment)
 ```
 """
-function SyntheticControl.path_table(problem, result::ResultLike)
-  data = getproperty(problem, :data)
-  data === result.data || throw(ArgumentError("problem and result must reference the same SyntheticControlData"))
+function SyntheticControl.path_table(problem, result)
+  data = SyntheticControl.estimator_data(problem)
+  data === SyntheticControl.estimator_data(result) || throw(ArgumentError("problem and result must reference the same SyntheticControlData"))
+  weights = SyntheticControl.donor_weights(result)
 
   metadata = get(PANEL_METADATA, data, nothing)
   if metadata === nothing
     time = collect(1:length(data.Y1))
     actual = copy(data.Y1)
-    synthetic = data.Y0 * result.W
+    synthetic = data.Y0 * weights
     post_treatment = fill(false, length(time))
   else
     time = copy(metadata.time)
     actual = copy(metadata.actual)
-    synthetic = metadata.donor_outcomes * result.W
+    synthetic = metadata.donor_outcomes * weights
     post_treatment = [index >= metadata.treatment_index for index in eachindex(time)]
   end
 
@@ -399,7 +551,7 @@ fit = SyntheticControl.SyntheticControlResult(data, [0.5, 0.5], [1.0], 0.0)
 Tables.columnnames(diagnostics_table(fit))[1] == :pre_rmspe
 ```
 """
-function SyntheticControl.diagnostics_table(fit::ResultLike; weight_sum_tolerance=nothing)
+function SyntheticControl.diagnostics_table(fit; weight_sum_tolerance=nothing)
   diagnostics = SyntheticControl.fit_diagnostics(fit; weight_sum_tolerance=weight_sum_tolerance)
   return _diagnostics_columns(diagnostics)
 end
@@ -477,7 +629,7 @@ Tables.columnnames(predictor_diagnostics_table(fit)) ==
   (:predictor, :treated, :synthetic, :difference, :absolute_difference, :relative_difference)
 ```
 """
-function SyntheticControl.predictor_diagnostics_table(fit::ResultLike; weight_sum_tolerance=nothing)
+function SyntheticControl.predictor_diagnostics_table(fit; weight_sum_tolerance=nothing)
   diagnostics = SyntheticControl.predictor_diagnostics(fit; weight_sum_tolerance=weight_sum_tolerance)
   return (
     predictor=copy(diagnostics.predictor),
@@ -540,7 +692,7 @@ function SyntheticControl.leave_one_out_summary(result::SyntheticControl.LeaveOn
   weights = T[]
   for refit in result.refits
     position = findfirst(isequal(refit.assignment), panel_donors)
-    push!(weights, result.original.W[position])
+    push!(weights, SyntheticControl.donor_weights(result.original)[position])
   end
   return (
     omitted_donor=[refit.assignment for refit in result.refits],
@@ -738,7 +890,7 @@ function SyntheticControl.leave_one_out_paths(
     position = findfirst(isequal(refit.assignment), panel_donors)
     position === nothing && throw(ArgumentError("stored omitted donor is absent from the original donor pool"))
     appended = _append_refit_path_rows!(columns, refit; included=refit.solver_status === :success)
-    append!(original_weight, fill(result.original.W[position], appended))
+    append!(original_weight, fill(SyntheticControl.donor_weights(result.original)[position], appended))
   end
   return merge(columns, (; original_weight=original_weight))
 end

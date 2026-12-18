@@ -1,5 +1,3 @@
-const DiagnosticResultLike = Union{SyntheticControlResult,PenalizedSyntheticControlResult}
-
 """
     FitDiagnostics{T}
 
@@ -90,8 +88,9 @@ fit = SyntheticControl.SyntheticControlResult(data, [0.5, 0.5], [1.0], 0.0)
 SyntheticControl._validate_diagnostic_weights(fit, nothing) > 0
 ```
 """
-function _validate_diagnostic_weights(fit::DiagnosticResultLike, weight_sum_tolerance)
-  weights = fit.W
+function _validate_diagnostic_weights(fit, weight_sum_tolerance)
+  supports_predictor_diagnostics(fit) || throw(ArgumentError("this estimator does not support predictor diagnostics"))
+  weights = donor_weights(fit)
   T = eltype(weights)
   isempty(weights) && throw(ArgumentError("diagnostic donor weights must not be empty"))
   all(isfinite, weights) || throw(ArgumentError("diagnostic donor weights must be finite"))
@@ -140,11 +139,11 @@ fit = SyntheticControl.SyntheticControlResult(data, [0.5, 0.5], [1.0], 0.0)
 predictor_diagnostics(fit).synthetic == [2.0]
 ```
 """
-function predictor_diagnostics(fit::DiagnosticResultLike; weight_sum_tolerance=nothing)
+function predictor_diagnostics(fit; weight_sum_tolerance=nothing)
   _validate_diagnostic_weights(fit, weight_sum_tolerance)
-  data = fit.data
+  data = estimator_data(fit)
   isempty(data.X1) && throw(ArgumentError("at least one predictor is required for diagnostics"))
-  synthetic = data.X0 * fit.W
+  synthetic = data.X0 * donor_weights(fit)
   all(isfinite, synthetic) || throw(ArgumentError("synthetic predictor values must be finite"))
   treated = copy(data.X1)
   difference = treated .- synthetic
@@ -188,24 +187,25 @@ fit = SyntheticControl.SyntheticControlResult(data, [0.5, 0.5], [1.0], 0.0)
 fit_diagnostics(fit).pre_rmspe == 0.0
 ```
 """
-function fit_diagnostics(fit::DiagnosticResultLike; weight_sum_tolerance=nothing)
+function fit_diagnostics(fit; weight_sum_tolerance=nothing)
   _validate_diagnostic_weights(fit, weight_sum_tolerance)
-  data = fit.data
+  data = estimator_data(fit)
   actual = data.Y1
   isempty(actual) && throw(ArgumentError("at least one pre-treatment observation is required for diagnostics"))
-  synthetic = data.Y0 * fit.W
+  synthetic = data.Y0 * donor_weights(fit)
   all(isfinite, synthetic) || throw(ArgumentError("synthetic pre-treatment outcomes must be finite"))
   gap = outcome_gap(actual, synthetic)
   all(isfinite, gap) || throw(ArgumentError("pre-treatment gaps must be finite"))
 
   predictor = predictor_diagnostics(fit; weight_sum_tolerance=weight_sum_tolerance)
-  weights = fit.W
+  weights = donor_weights(fit)
   T = eltype(weights)
   weight_sum = sum(weights)
   sum_squared_weights = sum(abs2, weights)
   sum_squared_weights > zero(T) || throw(ArgumentError("at least one diagnostic donor weight must be positive"))
-  objective_value = fit isa SyntheticControlResult ? fit.mspe : fit.objective
-  isfinite(objective_value) || throw(ArgumentError("stored solver objective must be finite"))
+  stored_objective = objective_value(fit)
+  isfinite(stored_objective) || throw(ArgumentError("stored solver objective must be finite"))
+  metadata = solver_metadata(fit)
 
   return FitDiagnostics(
     _rmspe(gap),
@@ -219,12 +219,12 @@ function fit_diagnostics(fit::DiagnosticResultLike; weight_sum_tolerance=nothing
     maximum(predictor.absolute_difference),
     sum(predictor.relative_difference) / T(length(predictor.relative_difference)),
     maximum(predictor.relative_difference),
-    fit isa SyntheticControlResult ? :classic : :penalized,
-    missing,
-    missing,
-    missing,
-    objective_value,
-    missing,
-    missing,
+    estimator_name(fit),
+    metadata.success,
+    metadata.termination_status,
+    metadata.iteration_count,
+    stored_objective,
+    metadata.runtime_seconds,
+    metadata.objective_evaluations,
   )
 end

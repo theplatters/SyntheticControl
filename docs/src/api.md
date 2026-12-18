@@ -12,6 +12,20 @@ PenalizedSyntheticControlResult
 PenalizedSyntheticControlResult(::PenalizedSyntheticControlProblem{T}, ::Vector{T}, ::T, ::T, ::T, ::T) where {T}
 CommonSolve.solve(::SyntheticControlProblem)
 CommonSolve.solve(::PenalizedSyntheticControlProblem)
+StaggeredSyntheticControlPanelData
+StaggeredSyntheticControlProblem
+StaggeredSyntheticControlResult
+StaggeredUnitResult
+StaggeredFitDiagnostics
+CommonSolve.solve(::StaggeredSyntheticControlProblem)
+estimator_data
+donor_weights
+predictor_weights
+estimator_name
+objective_value
+solver_metadata
+event_time_att
+overall_att
 SyntheticControlPathData
 SyntheticControlPlaceboResult
 SyntheticControlPanelData
@@ -66,6 +80,8 @@ specification_paths
 specification_weights
 specification_balance
 robustness_summary
+staggered_weights
+staggered_paths
 ```
 
 ## Public Mathematical Helpers
@@ -117,4 +133,10 @@ leaveoneoutplot
 leaveoneoutplot!
 intimeplaceboplot
 intimeplaceboplot!
+eventstudyplot
+eventstudyplot!
+cohortplot
+cohortplot!
+staggeredpathplot
+staggeredpathplot!
 ```

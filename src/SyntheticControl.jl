@@ -6,6 +6,8 @@ using Base.Threads: @threads, nthreads
 using Statistics
 export SyntheticControlData, SyntheticControlProblem, SyntheticControlResult
 export PenalizedSyntheticControlProblem, PenalizedSyntheticControlResult
+export StaggeredSyntheticControlPanelData, StaggeredSyntheticControlProblem
+export StaggeredSyntheticControlResult, StaggeredUnitResult, StaggeredFitDiagnostics
 export SyntheticControlPathData, SyntheticControlPlaceboResult
 export SyntheticControlPanelData, RobustnessRefit
 export InSpacePlaceboResult, LeaveOneOutResult, InTimePlaceboResult
@@ -14,6 +16,8 @@ export SCMSpecification, SpecificationSensitivityRefit, SpecificationSensitivity
 export InSpaceOptions, LeaveOneOutOptions, InTimeOptions, SpecificationSensitivityOptions
 export RobustnessAnalysisState, RobustnessSuiteResult
 export FitDiagnostics, PredictorDiagnostics
+export estimator_data, donor_weights, predictor_weights
+export estimator_name, objective_value, solver_metadata
 export actual_outcome, synthetic_outcome, outcome_gap, placebo_gaps
 export pre_treatment_rmspe, post_treatment_rmspe, rmspe_ratio
 export placebo_rmspe_ratios, filter_placebos, randomization_p_value
@@ -35,6 +39,8 @@ export pointwise_placebo_summary, aggregate_placebo_summary
 export specification_definitions, specification_diagnostics
 export specification_paths, specification_weights, specification_balance
 export robustness_summary
+export staggered_weights, staggered_paths, event_time_att, overall_att
+export eventstudyplot, eventstudyplot!, cohortplot, cohortplot!, staggeredpathplot, staggeredpathplot!
 export solve
 
 const DEFAULT_MAX_PAIR_STARTS = 0
@@ -168,6 +174,8 @@ end
 
 include("classic_scm.jl")
 include("penalized_scm.jl")
+include("estimator_protocol.jl")
+include("staggered_scm.jl")
 include("visualization.jl")
 include("diagnostics.jl")
 include("robustness.jl")
@@ -214,6 +222,42 @@ isdefined(SyntheticControl, :weights_table)
 """
 function weights_table(args...; kwargs...)
   throw(ArgumentError("weights_table requires loading Tables.jl: run `using SyntheticControl, Tables`"))
+end
+
+"""
+    staggered_weights(result)
+
+Return stored horizon-eligible staggered donor weights as a long
+Tables.jl-compatible table after loading Tables.jl. This fallback throws
+unless the Tables extension is active.
+
+# Examples
+
+```julia
+using SyntheticControl
+isdefined(SyntheticControl, :staggered_weights)
+```
+"""
+function staggered_weights(args...; kwargs...)
+  throw(ArgumentError("staggered_weights requires loading Tables.jl: run `using SyntheticControl, Tables`"))
+end
+
+"""
+    staggered_paths(result)
+
+Return stored treated-unit staggered paths as a long Tables.jl-compatible
+table after loading Tables.jl. This fallback throws unless the Tables
+extension is active.
+
+# Examples
+
+```julia
+using SyntheticControl
+isdefined(SyntheticControl, :staggered_paths)
+```
+"""
+function staggered_paths(args...; kwargs...)
+  throw(ArgumentError("staggered_paths requires loading Tables.jl: run `using SyntheticControl, Tables`"))
 end
 
 """

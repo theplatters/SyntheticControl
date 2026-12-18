@@ -109,7 +109,7 @@ mutable struct RobustnessRefit{T<:AbstractFloat,L,UI,TT}
   donor_ids::Vector{UI}
   time::Vector{TT}
   treatment_index::Int
-  result::Union{Nothing,SyntheticControlResult,PenalizedSyntheticControlResult}
+  result::Any
   actual::Vector{T}
   synthetic::Vector{T}
   gap::Vector{T}
@@ -140,7 +140,7 @@ isdefined(SyntheticControl, :InSpacePlaceboResult)
 ```
 """
 struct InSpacePlaceboResult{T<:AbstractFloat,UI,TT}
-  original::Union{SyntheticControlResult,PenalizedSyntheticControlResult}
+  original::Any
   panel::SyntheticControlPanelData{T,UI,TT}
   treated::RobustnessRefit
   refits::Vector{RobustnessRefit}
@@ -164,7 +164,7 @@ isdefined(SyntheticControl, :LeaveOneOutResult)
 ```
 """
 struct LeaveOneOutResult{T<:AbstractFloat,UI,TT}
-  original::Union{SyntheticControlResult,PenalizedSyntheticControlResult}
+  original::Any
   panel::SyntheticControlPanelData{T,UI,TT}
   original_path::RobustnessRefit
   refits::Vector{RobustnessRefit}
@@ -187,7 +187,7 @@ isdefined(SyntheticControl, :InTimePlaceboResult)
 ```
 """
 struct InTimePlaceboResult{T<:AbstractFloat,UI,TT}
-  original::Union{SyntheticControlResult,PenalizedSyntheticControlResult}
+  original::Any
   panel::SyntheticControlPanelData{T,UI,TT}
   refits::Vector{RobustnessRefit}
   stop_before_treatment::Bool
@@ -564,10 +564,7 @@ end
 
 
 function _validate_original(problem, result)
-  result.data === problem.data || throw(ArgumentError("problem and solution must reference the same SyntheticControlData"))
-  all(isfinite, result.W) || throw(ArgumentError("solution donor weights must be finite"))
-  isfinite(result.mspe) || throw(ArgumentError("solution appears unsolved or has non-finite MSPE"))
-  return nothing
+  return _validate_problem_fit(problem, result)
 end
 
 function _validate_failure_policy(on_failure::Symbol)
@@ -609,27 +606,6 @@ function _data_for_assignment(panel, target_index::Int, donor_indices::Vector{In
   return SyntheticControlData(X1, Y1, X0, Y0, panel.predictor_names, donor_ids, string(panel.unit_ids[target_index]))
 end
 
-function _problem_like(template::SyntheticControlProblem{T}, data::SyntheticControlData{T}) where {T}
-  problem = SyntheticControlProblem(
-    data;
-    target_mspe=template.target_mspe,
-    min_relative_mspe_improvement=template.min_relative_mspe_improvement
-  )
-  problem.starts = copy(template.starts)
-  problem.nstarts = template.nstarts
-  problem.inner_caches = [InnerWeightCache(data) for _ in 1:template.nstarts]
-  problem.search_results = OuterSearchResults(
-    Matrix{T}(undef, length(data.predictor_names), template.nstarts),
-    Matrix{T}(undef, length(data.donor_ids), template.nstarts),
-    Vector{T}(undef, template.nstarts)
-  )
-  return problem
-end
-
-function _problem_like(template::PenalizedSyntheticControlProblem{T}, data::SyntheticControlData{T}) where {T}
-  return PenalizedSyntheticControlProblem(data; lambda=template.lambda)
-end
-
 function _successful_refit(
   problem,
   panel::SyntheticControlPanelData{T,UI,TT},
@@ -641,13 +617,14 @@ function _successful_refit(
   original_synthetic=nothing
 ) where {T,UI,TT}
   data = _data_for_assignment(panel, target_index, donor_indices, pre_indices)
-  refit_problem = _problem_like(problem, data)
+  refit_problem = _rebuild_problem(problem, data)
   fit = solve(refit_problem)
-  all(isfinite, fit.W) || throw(ErrorException("solver returned non-finite donor weights"))
-  isfinite(fit.mspe) || throw(ErrorException("solver returned non-finite MSPE"))
+  weights = donor_weights(fit)
+  all(isfinite, weights) || throw(ErrorException("solver returned non-finite donor weights"))
+  isfinite(objective_value(fit)) || throw(ErrorException("solver returned a non-finite objective"))
   path_indices = vcat(pre_indices, post_indices)
   actual = collect(panel.outcomes[path_indices, target_index])
-  synthetic = collect(panel.outcomes[path_indices, donor_indices] * fit.W)
+  synthetic = collect(panel.outcomes[path_indices, donor_indices] * weights)
   gap = outcome_gap(actual, synthetic)
   treatment_index = length(pre_indices) + 1
   pre = pre_treatment_rmspe(gap, treatment_index)
@@ -725,9 +702,10 @@ end
 function _original_refit(problem, result, panel)
   target = panel.treated_index
   donors = [index for index in eachindex(panel.unit_ids) if index != target]
-  length(donors) == length(result.W) || throw(DimensionMismatch("panel donor order does not match solution weights"))
+  weights = donor_weights(result)
+  length(donors) == length(weights) || throw(DimensionMismatch("panel donor order does not match solution weights"))
   actual = collect(panel.outcomes[:, target])
-  synthetic = collect(panel.outcomes[:, donors] * result.W)
+  synthetic = collect(panel.outcomes[:, donors] * weights)
   gap = outcome_gap(actual, synthetic)
   pre = pre_treatment_rmspe(gap, panel.treatment_index)
   post = post_treatment_rmspe(gap, panel.treatment_index)
@@ -872,7 +850,7 @@ function leave_one_out(
   solution;
   donors=nothing,
   active_only::Bool=false,
-  weight_tol=sqrt(eps(eltype(solution.W))),
+  weight_tol=sqrt(eps(eltype(donor_weights(solution)))),
   on_failure::Symbol=:record,
   parallel::Bool=false
 )
@@ -885,7 +863,8 @@ function leave_one_out(
   donor_indices = [index for index in eachindex(panel.unit_ids) if index != panel.treated_index]
   chosen_positions = _selection_indices(panel.unit_ids[donor_indices], donors, "donor")
   if active_only
-    chosen_positions = [position for position in chosen_positions if solution.W[position] > tolerance]
+    weights = donor_weights(solution)
+    chosen_positions = [position for position in chosen_positions if weights[position] > tolerance]
     isempty(chosen_positions) && throw(ArgumentError("no selected donors exceed weight_tol"))
   end
   chosen = donor_indices[chosen_positions]

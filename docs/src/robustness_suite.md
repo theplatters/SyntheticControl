@@ -5,6 +5,11 @@ standalone robustness APIs. It retains each component's native result type,
 calculates baseline diagnostics once, and never replaces or mutates the
 baseline fit.
 
+The suite currently opts in only estimators that implement the protocol's
+single-treated refit capability. Staggered-adoption results deliberately do
+not opt in; their cohort/donor deletion rules and uncertainty semantics remain
+separate deferred work.
+
 ```jldoctest suite
 julia> using SyntheticControl, CommonSolve, Tables
 

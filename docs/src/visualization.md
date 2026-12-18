@@ -17,6 +17,12 @@ GLMakie.activate!()
 The documentation build uses `CairoMakie` so examples can render in headless
 environments. The recipes themselves are backend-independent Makie recipes.
 
+Staggered results have three stored-result recipes:
+[`eventstudyplot`](@ref) shows event-time ATT, [`cohortplot`](@ref) overlays
+treated-unit event-time gaps and their stored ATT, and
+[`staggeredpathplot`](@ref) overlays actual and synthetic calendar-time paths.
+None of these recipes estimates weights or aggregates effects.
+
 ## Complete Example
 
 ```jldoctest visualization

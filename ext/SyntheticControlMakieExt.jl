@@ -3,13 +3,11 @@ module SyntheticControlMakieExt
 using Makie
 using SyntheticControl
 
-const PathInput = Union{SyntheticControl.SyntheticControlResultLike,SyntheticControl.SyntheticControlPathData}
-
 function _paths(input::SyntheticControl.SyntheticControlPathData)
   return input
 end
 
-function _paths(input::SyntheticControl.SyntheticControlResultLike)
+function _paths(input)
   return SyntheticControl.SyntheticControlPathData(input)
 end
 
@@ -602,19 +600,96 @@ function Makie.plot!(plot::InTimePlaceboPlot)
   return plot
 end
 
-function SyntheticControl.pathplot(input::PathInput; kwargs...)
+Makie.@recipe EventStudyPlot (result,) begin
+  att_color = :dodgerblue3
+  att_linewidth = @inherit linewidth 2
+  marker = @inherit marker :circle
+  markersize = @inherit markersize 9
+  zero_color = :gray45
+  zero_linewidth = @inherit linewidth 1
+end
+
+Makie.preferred_axis_type(::EventStudyPlot) = Makie.Axis
+Makie.preferred_axis_attributes(::Type{<:Makie.Axis}, ::EventStudyPlot) = (;
+  title="Staggered synthetic-control event study", xlabel="Event time", ylabel="ATT",
+)
+
+function Makie.plot!(plot::EventStudyPlot)
+  result = plot.result[]
+  Makie.hlines!(plot, [0.0]; color=plot.zero_color,
+    linewidth=_validated_nonnegative(plot.zero_linewidth, :zero_linewidth))
+  Makie.lines!(plot, result.event_time, result.att; color=plot.att_color,
+    linewidth=_validated_nonnegative(plot.att_linewidth, :att_linewidth))
+  Makie.scatter!(plot, result.event_time, result.att; color=plot.att_color,
+    marker=plot.marker, markersize=plot.markersize)
+  return plot
+end
+
+Makie.@recipe CohortPlot (result,) begin
+  gap_color = :gray45
+  gap_alpha = 0.45
+  gap_linewidth = @inherit linewidth 1.5
+  att_color = :dodgerblue3
+  att_linewidth = @inherit linewidth 2.5
+  zero_color = :gray65
+end
+
+Makie.preferred_axis_type(::CohortPlot) = Makie.Axis
+Makie.preferred_axis_attributes(::Type{<:Makie.Axis}, ::CohortPlot) = (;
+  title="Treated-unit gaps", xlabel="Event time", ylabel="Actual - synthetic",
+)
+
+function Makie.plot!(plot::CohortPlot)
+  result = plot.result[]
+  Makie.hlines!(plot, [0.0]; color=plot.zero_color)
+  for unit_result in result.unit_results
+    Makie.lines!(plot, unit_result.event_time, unit_result.gap;
+      color=_color_with_alpha(plot.gap_color, plot.gap_alpha, :gap_alpha),
+      linewidth=_validated_nonnegative(plot.gap_linewidth, :gap_linewidth))
+  end
+  Makie.lines!(plot, result.event_time, result.att; color=plot.att_color,
+    linewidth=_validated_nonnegative(plot.att_linewidth, :att_linewidth))
+  return plot
+end
+
+Makie.@recipe StaggeredPathPlot (result,) begin
+  actual_color = :black
+  actual_linewidth = @inherit linewidth 1.5
+  synthetic_color = :dodgerblue3
+  synthetic_linewidth = @inherit linewidth 1.5
+  synthetic_linestyle = :dash
+end
+
+Makie.preferred_axis_type(::StaggeredPathPlot) = Makie.Axis
+Makie.preferred_axis_attributes(::Type{<:Makie.Axis}, ::StaggeredPathPlot) = (;
+  title="Treated and synthetic paths", xlabel="Time", ylabel="Outcome",
+)
+
+function Makie.plot!(plot::StaggeredPathPlot)
+  result = plot.result[]
+  for unit_result in result.unit_results
+    Makie.lines!(plot, unit_result.time, unit_result.actual; color=plot.actual_color,
+      linewidth=_validated_nonnegative(plot.actual_linewidth, :actual_linewidth))
+    Makie.lines!(plot, unit_result.time, unit_result.synthetic; color=plot.synthetic_color,
+      linewidth=_validated_nonnegative(plot.synthetic_linewidth, :synthetic_linewidth),
+      linestyle=plot.synthetic_linestyle)
+  end
+  return plot
+end
+
+function SyntheticControl.pathplot(input; kwargs...)
   return pathplot(input; kwargs...)
 end
 
-function SyntheticControl.pathplot!(axis_or_scene, input::PathInput; kwargs...)
+function SyntheticControl.pathplot!(axis_or_scene, input; kwargs...)
   return pathplot!(axis_or_scene, input; kwargs...)
 end
 
-function SyntheticControl.gapplot(input::PathInput; kwargs...)
+function SyntheticControl.gapplot(input; kwargs...)
   return gapplot(input; kwargs...)
 end
 
-function SyntheticControl.gapplot!(axis_or_scene, input::PathInput; kwargs...)
+function SyntheticControl.gapplot!(axis_or_scene, input; kwargs...)
   return gapplot!(axis_or_scene, input; kwargs...)
 end
 
@@ -676,6 +751,30 @@ end
 
 function SyntheticControl.intimeplaceboplot!(axis_or_scene, input::SyntheticControl.InTimePlaceboResult; kwargs...)
   return intimeplaceboplot!(axis_or_scene, input; kwargs...)
+end
+
+function SyntheticControl.eventstudyplot(input::SyntheticControl.StaggeredSyntheticControlResult; kwargs...)
+  return eventstudyplot(input; kwargs...)
+end
+
+function SyntheticControl.eventstudyplot!(axis_or_scene, input::SyntheticControl.StaggeredSyntheticControlResult; kwargs...)
+  return eventstudyplot!(axis_or_scene, input; kwargs...)
+end
+
+function SyntheticControl.cohortplot(input::SyntheticControl.StaggeredSyntheticControlResult; kwargs...)
+  return cohortplot(input; kwargs...)
+end
+
+function SyntheticControl.cohortplot!(axis_or_scene, input::SyntheticControl.StaggeredSyntheticControlResult; kwargs...)
+  return cohortplot!(axis_or_scene, input; kwargs...)
+end
+
+function SyntheticControl.staggeredpathplot(input::SyntheticControl.StaggeredSyntheticControlResult; kwargs...)
+  return staggeredpathplot(input; kwargs...)
+end
+
+function SyntheticControl.staggeredpathplot!(axis_or_scene, input::SyntheticControl.StaggeredSyntheticControlResult; kwargs...)
+  return staggeredpathplot!(axis_or_scene, input; kwargs...)
 end
 
 end

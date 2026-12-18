@@ -22,6 +22,7 @@ include("diagnostics_tests.jl")
 include("robustness_tests.jl")
 include("specification_tests.jl")
 include("suite_tests.jl")
+include("staggered_tests.jl")
 
 function ipnewton_inner_solution(prob::Union{SyntheticControl.SyntheticControlData,SyntheticControl.SyntheticControlProblem}, raw_v)
     data = prob isa SyntheticControl.SyntheticControlProblem ? prob.data : prob
@@ -556,4 +557,5 @@ end
 
     visualization_tests()
     robustness_tests()
+    staggered_tests()
 end

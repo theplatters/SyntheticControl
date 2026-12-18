@@ -12,6 +12,11 @@ julia> using Tables
 After both packages are loaded, [`from_table`](@ref) constructs a
 [`SyntheticControlProblem`](@ref) from any Tables.jl-compatible source.
 
+The same entry point constructs a [`StaggeredSyntheticControlProblem`](@ref)
+when `treatment`, `event_time_horizon`, and `pooling` are supplied instead of
+the single-treated `predictors`, `treated`, and `treatment_time` keywords.
+The treatment column must be an absorbing Boolean or zero/one indicator.
+
 ## Input Schema
 
 The input must contain one row per unit and time period with columns for:
@@ -125,6 +130,9 @@ Stable schemas are:
 | `specification_balance` | `specification_id`, `predictor`, `treated`, `synthetic`, `difference`, `absolute_difference`, `relative_difference`, `predictor_weight`, `included`, `solver_status`, `failure_reason` |
 | `diagnostics_table(suite)` | Same one-row schema as `diagnostics_table(fit)`, read from stored suite diagnostics |
 | `robustness_summary` | `analysis`, `requested`, `status`, `successful`, `failed`, `filtered`, `inference_eligible`, `failure_reason` |
+| `staggered_weights` | `treated_unit`, `adoption_time`, `donor`, `donor_adoption_time`, `weight` |
+| `staggered_paths` | `treated_unit`, `adoption_time`, `time`, `event_time`, `actual`, `synthetic`, `gap` |
+| `event_time_att` | `event_time`, `att`, `support_count` |
 
 Use any Tables.jl sink for downstream work:
 

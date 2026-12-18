@@ -64,7 +64,7 @@ struct SpecificationSensitivityRefit{T<:AbstractFloat,SID,UI,TT,S}
   predictor_names::Vector{String}
   time::Vector{TT}
   treatment_index::Int
-  result::Union{Nothing,SyntheticControlResult,PenalizedSyntheticControlResult}
+  result::Any
   actual::Vector{T}
   synthetic::Vector{T}
   gap::Vector{T}
@@ -93,7 +93,7 @@ isdefined(SyntheticControl, :SpecificationSensitivityResult)
 ```
 """
 struct SpecificationSensitivityResult{T<:AbstractFloat,SID,UI,TT}
-  baseline::Union{SyntheticControlResult,PenalizedSyntheticControlResult}
+  baseline::Any
   baseline_diagnostics::FitDiagnostics{T}
   panel::SyntheticControlPanelData{T,UI,TT}
   refits::Vector{SpecificationSensitivityRefit}
@@ -297,26 +297,13 @@ isdefined(SyntheticControl, :_specification_problem)
 function _specification_problem(
   template::SyntheticControlProblem{T}, data::SyntheticControlData{T}, kept_predictors
 ) where {T}
-  problem = SyntheticControlProblem(
-    data;
-    target_mspe=template.target_mspe,
-    min_relative_mspe_improvement=template.min_relative_mspe_improvement,
-  )
-  problem.starts = _projected_predictor_starts(template, kept_predictors, T)
-  problem.nstarts = size(problem.starts, 2)
-  problem.inner_caches = [InnerWeightCache(data) for _ in 1:problem.nstarts]
-  problem.search_results = OuterSearchResults(
-    Matrix{T}(undef, length(data.predictor_names), problem.nstarts),
-    Matrix{T}(undef, length(data.donor_ids), problem.nstarts),
-    Vector{T}(undef, problem.nstarts),
-  )
-  return problem
+  return _rebuild_problem(template, data; retained_predictors=kept_predictors)
 end
 
 function _specification_problem(
   template::PenalizedSyntheticControlProblem{T}, data::SyntheticControlData{T}, kept_predictors
 ) where {T}
-  return PenalizedSyntheticControlProblem(data; lambda=template.lambda)
+  return _rebuild_problem(template, data; retained_predictors=kept_predictors)
 end
 
 """
@@ -388,14 +375,16 @@ function _successful_specification_refit(problem, panel, specification, minimum_
   )
   refit_problem = _specification_problem(problem, data, kept)
   fit = solve(refit_problem)
-  all(isfinite, fit.W) || throw(ErrorException("solver returned non-finite donor weights"))
-  isfinite(fit.mspe) || throw(ErrorException("solver returned non-finite MSPE"))
+  weights = donor_weights(fit)
+  all(isfinite, weights) || throw(ErrorException("solver returned non-finite donor weights"))
+  isfinite(objective_value(fit)) || throw(ErrorException("solver returned a non-finite objective"))
   actual = collect(panel.outcomes[:, panel.treated_index])
-  synthetic = collect(panel.outcomes[:, donors] * fit.W)
+  synthetic = collect(panel.outcomes[:, donors] * weights)
   gap = outcome_gap(actual, synthetic)
   diagnostics = fit_diagnostics(fit)
   predictor = predictor_diagnostics(fit)
-  predictor_weights = fit isa SyntheticControlResult ? copy(fit.V) : nothing
+  stored_predictor_weights = predictor_weights(fit)
+  predictor_weight_values = stored_predictor_weights === nothing ? nothing : copy(stored_predictor_weights)
   T = eltype(panel.outcomes)
   SID = typeof(specification.id)
   UI = eltype(panel.unit_ids)
@@ -403,7 +392,7 @@ function _successful_specification_refit(problem, panel, specification, minimum_
   return SpecificationSensitivityRefit{T,SID,UI,TT,typeof(specification)}(
     specification, specification.id, collect(panel.unit_ids[donors]),
     copy(data.predictor_names), copy(panel.time), panel.treatment_index, fit,
-    actual, synthetic, gap, copy(fit.W), predictor_weights, diagnostics,
+    actual, synthetic, gap, copy(weights), predictor_weight_values, diagnostics,
     predictor, :success, nothing, true, nothing,
   )
 end
